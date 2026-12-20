@@ -1,16 +1,17 @@
 /**
  * omp-zh-title — Zero-patch plugin that instructs oh-my-pi's background summarizers
- * (session titles, idle recaps, and memory extraction/consolidation) to output Simplified Chinese (简体中文).
+ * (session titles and memory extraction/consolidation) to output Simplified Chinese (简体中文).
  *
  * Injection strategy:
- * - Official `before_provider_request` hook: covers `<title-request>` (default `fork` title mode),
- *   `<recap>` (idle recap via `runEphemeralTurn`), and any routed `title-system.md` request.
- *   Preserves card icons (`nf`/`emoji`), ASCII card codes, and main conversation prompt caching.
+ * - Official `before_provider_request` hook: covers `<title-request>` (default `fork` title mode)
+ *   and any routed `title-system.md` request. Preserves card icons (`nf`/`emoji`), ASCII card codes,
+ *   and main conversation prompt caching.
  * - Surgical `globalThis.fetch` signature wrapper: covers background `completeSimple()` calls that
  *   bypass `before_provider_request` in oh-my-pi (`memories/index.ts`, `mnemopi/backend.ts`,
  *   `sharpshooter/extract.ts`, `sharpshooter/consolidate.ts`, and `title-system.md` tiny mode).
  *   Zero JSON parsing / zero overhead unless `init.body` is a string matching an exact multi-word
- *   prompt signature.
+ *   prompt signature. Preserves prototype/static properties on `globalThis.fetch`.
+ * - Idle recap output is intentionally left untouched (native oh-my-pi behavior).
  * - Runtime control: `/zh-title [on|off|status]`.
  */
 import * as fs from "node:fs";
@@ -20,7 +21,7 @@ import * as path from "node:path";
 const CONFIG_PATH = path.join(os.homedir(), ".omp", "zh-title.json");
 const FETCH_PATCH_MARKER = Symbol.for("omp-zh-title.fetchPatched");
 
-export type PatchCategory = "title" | "recap" | "memory";
+export type PatchCategory = "title" | "memory";
 
 interface PromptRule {
 	readonly id: string;
@@ -34,10 +35,6 @@ const TITLE_FORK_OPEN_TAG = "<title-request>";
 const TITLE_FORK_CLOSE_TAG = "</title-request>";
 const TITLE_SYSTEM_SIGNATURE = "You are a title function for a coding agent.";
 const TITLE_SYSTEM_ANCHOR = "Title rules:";
-
-const RECAP_OPEN_TAG = "<recap>";
-const RECAP_CLOSE_TAG = "</recap>";
-const RECAP_SIGNATURE = "User stepped away; returning. Recap:";
 
 const LOCAL_MEM_STAGE1_SIG = "Memory-stage-one extractor.";
 const LOCAL_MEM_STAGE2_SYS_SIG = "You are the memory-stage-two consolidator.";
@@ -55,8 +52,6 @@ const ZH_TITLE_RULE =
 	"- Title language: ALWAYS write the session title text in Simplified Chinese (简体中文). Keep any `code` attribute as 1-6 ASCII letters/digits and keep `nf`/`emoji` icons unchanged.";
 const ZH_SYSTEM_TITLE_RULE =
 	"- Language: ALWAYS write the `<title>` text in Simplified Chinese (简体中文).";
-const ZH_RECAP_RULE =
-	"- Language: ALWAYS write the recap in Simplified Chinese (简体中文), keeping it concise (1-2 plain sentences, no markdown).";
 const ZH_LOCAL_MEM_STAGE1_RULE =
 	"- Language: ALWAYS write `rollout_summary` and `raw_memory` prose in Simplified Chinese (简体中文). Keep `rollout_slug` as short lowercase ASCII letters/numbers/_ (or null), and preserve names, paths, commands, versions, and code identifiers verbatim.";
 const ZH_LOCAL_MEM_STAGE2_RULE =
@@ -99,21 +94,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 			return appendRule(text, rule);
 		},
 	},
-	// 3. Idle recap (`prompts/system/recap-user.md`)
-	{
-		id: "recap-user",
-		category: "recap",
-		rule: ZH_RECAP_RULE,
-		match: text =>
-			text.includes(RECAP_OPEN_TAG) &&
-			text.includes(RECAP_CLOSE_TAG) &&
-			text.includes(RECAP_SIGNATURE),
-		inject: (text, rule) => {
-			const idx = text.lastIndexOf(RECAP_CLOSE_TAG);
-			return `${text.slice(0, idx)}${rule}\n${text.slice(idx)}`;
-		},
-	},
-	// 4. Built-in local memory Stage 1 (`prompts/memories/stage_one_system.md`)
+	// 3. Built-in local memory Stage 1 (`prompts/memories/stage_one_system.md`)
 	{
 		id: "local-memory-stage1",
 		category: "memory",
@@ -121,7 +102,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 		match: text => text.includes(LOCAL_MEM_STAGE1_SIG),
 		inject: appendRule,
 	},
-	// 5. Built-in local memory Stage 2 system (`prompts/memories/consolidation_system.md`)
+	// 4. Built-in local memory Stage 2 system (`prompts/memories/consolidation_system.md`)
 	{
 		id: "local-memory-stage2-system",
 		category: "memory",
@@ -129,7 +110,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 		match: text => text.includes(LOCAL_MEM_STAGE2_SYS_SIG),
 		inject: appendRule,
 	},
-	// 6. Built-in local memory Stage 2 user (`prompts/memories/consolidation.md`)
+	// 5. Built-in local memory Stage 2 user (`prompts/memories/consolidation.md`)
 	{
 		id: "local-memory-stage2-user",
 		category: "memory",
@@ -137,7 +118,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 		match: text => text.includes(LOCAL_MEM_STAGE2_USER_SIG) && text.includes(LOCAL_MEM_STAGE2_USER_SIG2),
 		inject: appendRule,
 	},
-	// 7. Mnemopi extraction (`prompts/system/memory-extraction-system.md`)
+	// 6. Mnemopi extraction (`prompts/system/memory-extraction-system.md`)
 	{
 		id: "mnemopi-extract",
 		category: "memory",
@@ -145,7 +126,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 		match: text => text.includes(MNEMOPI_EXTRACT_SIG),
 		inject: appendRule,
 	},
-	// 8. Mnemopi consolidation (`prompts/system/memory-consolidation-system.md`)
+	// 7. Mnemopi consolidation (`prompts/system/memory-consolidation-system.md`)
 	{
 		id: "mnemopi-consolidate",
 		category: "memory",
@@ -153,7 +134,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 		match: text => text.includes(MNEMOPI_CONSOLIDATE_SIG),
 		inject: appendRule,
 	},
-	// 9. Sharpshooter extraction (`prompts/memories/sharpshooter-extract-system.md`)
+	// 8. Sharpshooter extraction (`prompts/memories/sharpshooter-extract-system.md`)
 	{
 		id: "sharpshooter-extract",
 		category: "memory",
@@ -161,7 +142,7 @@ const PROMPT_RULES: readonly PromptRule[] = [
 		match: text => text.includes(SHARPSHOOTER_EXTRACT_SIG),
 		inject: appendRule,
 	},
-	// 10. Sharpshooter consolidation (`prompts/memories/sharpshooter-consolidate-system.md`)
+	// 9. Sharpshooter consolidation (`prompts/memories/sharpshooter-consolidate-system.md`)
 	{
 		id: "sharpshooter-consolidate",
 		category: "memory",
@@ -174,7 +155,6 @@ const PROMPT_RULES: readonly PromptRule[] = [
 /** Exact multi-word signatures for zero-parse fast-path inside `globalThis.fetch`. */
 const FETCH_FAST_SIGNATURES: readonly string[] = [
 	TITLE_SYSTEM_SIGNATURE,
-	RECAP_SIGNATURE,
 	LOCAL_MEM_STAGE1_SIG,
 	LOCAL_MEM_STAGE2_SYS_SIG,
 	LOCAL_MEM_STAGE2_USER_SIG2,
@@ -211,12 +191,11 @@ function writeConfig(cfg: Config): void {
 let enabled = true;
 const stats: Record<PatchCategory, number> = {
 	title: 0,
-	recap: 0,
 	memory: 0,
 };
 let fetchHookInstalled = false;
 
-/** Inject the Chinese instruction into a prompt string if it matches any known summarizer/memory prompt. */
+/** Inject the Chinese instruction into a prompt string if it matches any known title/memory prompt. */
 export function patchPromptText(text: string): { text: string; changed: boolean; categories: PatchCategory[] } {
 	if (!text) return { text, changed: false, categories: [] };
 	let cur = text;
@@ -446,6 +425,8 @@ function installFetchInterceptor(): void {
 			}
 			return origFetch.call(this, input, init);
 		} as typeof globalThis.fetch & { [FETCH_PATCH_MARKER]?: boolean };
+		// Preserve static properties on Bun's `globalThis.fetch` (e.g. `fetch.preconnect`).
+		Object.setPrototypeOf(wrapped, origFetch);
 		wrapped[FETCH_PATCH_MARKER] = true;
 		globalThis.fetch = wrapped;
 		fetchHookInstalled = true;
@@ -488,7 +469,7 @@ export default function ompZhTitle(pi: PluginAPI): void {
 	});
 
 	pi.registerCommand("zh-title", {
-		description: "控制 AI 总结会话标题、空闲回顾与记忆生成时使用简体中文 (/zh-title on|off|status)",
+		description: "控制 AI 总结会话标题与记忆生成时使用简体中文 (/zh-title on|off|status)",
 		handler: async (args, ctx) => {
 			const sub = args.trim().split(/\s+/)[0]?.toLowerCase() ?? "status";
 			const notify = (msg: string) => ctx?.ui?.notify?.(msg, "info");
@@ -496,22 +477,22 @@ export default function ompZhTitle(pi: PluginAPI): void {
 			if (sub === "on" || sub === "enable") {
 				enabled = true;
 				writeConfig({ enabled: true });
-				notify("已开启：会话标题、空闲回顾（recap）与记忆提取/整理均将使用简体中文（不影响主对话提示词与缓存）");
+				notify("已开启：会话标题与记忆提取/整理均将使用简体中文（不影响主对话提示词、缓存与 recap 输出）");
 				return;
 			}
 			if (sub === "off" || sub === "disable") {
 				enabled = false;
 				writeConfig({ enabled: false });
-				notify("已关闭：恢复 oh-my-pi 原版英文标题/回顾/记忆提示词");
+				notify("已关闭：恢复 oh-my-pi 原版英文标题/记忆提示词");
 				return;
 			}
-			const total = stats.title + stats.recap + stats.memory;
+			const total = stats.title + stats.memory;
 			notify(
 				[
-					`中文标题 / 回顾 / 记忆：${enabled ? "已开启" : "已关闭"}`,
-					`本次会话已注入次数：${total}（标题 ${stats.title} / 回顾 ${stats.recap} / 记忆 ${stats.memory}）`,
-					`注入通道：before_provider_request（标题、recap）+ fetch 签名拦截（${fetchHookInstalled ? "已挂载" : "未挂载"}：内置记忆、Mnemopi、Sharpshooter、tiny 标题）`,
-					`说明：若 Mnemopi 在独立 store-worker 线程中执行请求，该线程拥有独立 globalThis.fetch；其余主进程记忆后端均已覆盖。`,
+					`中文标题 / 记忆：${enabled ? "已开启" : "已关闭"}`,
+					`本次会话已注入次数：${total}（标题 ${stats.title} / 记忆 ${stats.memory}）`,
+					`注入通道：before_provider_request（标题）+ fetch 签名拦截（${fetchHookInstalled ? "已挂载" : "未挂载"}：内置记忆、Mnemopi、Sharpshooter、tiny 标题）`,
+					`说明：recap 生成保持官方原样；若 Mnemopi 在独立 store-worker 线程中执行请求，该线程拥有独立 globalThis.fetch。`,
 					`用法：/zh-title on | off | status`,
 				].join("\n"),
 			);

@@ -1,13 +1,13 @@
 {
   "name": "omp-zh-title",
-  "version": "0.2.0",
-  "description": "Instruct oh-my-pi's session title, idle recap, and memory generation prompts to output Simplified Chinese",
+  "version": "0.2.1",
+  "description": "Instruct oh-my-pi's session title and memory generation prompts to output Simplified Chinese",
   "type": "module",
   "main": "./src/index.ts",
   "omp": {
     "name": "omp-zh-title",
-    "version": "0.2.0",
-    "description": "微调会话标题、空闲回顾（recap）与记忆提取/整理提示词，让 AI 总结与记忆生成使用简体中文",
+    "version": "0.2.1",
+    "description": "微调会话标题与记忆提取/整理提示词，让 AI 标题总结与记忆生成使用简体中文（recap 输出保持原样）",
     "extensions": [
       "./src/index.ts"
     ]
