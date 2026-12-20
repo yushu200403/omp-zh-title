@@ -1,0 +1,15 @@
+{
+  "name": "omp-zh-title",
+  "version": "0.1.0",
+  "description": "Instruct oh-my-pi's session title summarizer to always output Simplified Chinese titles via official before_provider_request hook",
+  "type": "module",
+  "main": "./src/index.ts",
+  "omp": {
+    "name": "omp-zh-title",
+    "version": "0.1.0",
+    "description": "微调会话标题总结提示词，让 AI 总结会话标题时使用简体中文（保留 fork 模式、卡片图标与提示缓存）",
+    "extensions": [
+      "./src/index.ts"
+    ]
+  }
+}
